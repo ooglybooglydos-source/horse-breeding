@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Horse Breeding & Adventure</title>
+  <style>
+    :root{--bg:#f3f7ef;--card:#fff;--accent:#6b8e23;--muted:#777}
+    body{font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial; background:linear-gradient(#e6f2f0,#f3f7ef);margin:0;padding:20px;color:#16321f}
+    h1{margin:0 0 12px;font-size:22px}
+    .top{display:flex;gap:12px;align-items:center}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(12,40,12,0.06)}
+    button{background:var(--accent);color:white;border:0;padding:8px 10px;border-radius:8px;cursor:pointer}
+    button.gray{background:#666}
+    .horses{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:12px}
+    .horse{display:flex;gap:10px;align-items:center}
+    .portrait{width:64px;height:64px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:34px}
+    .stat{font-size:13px;color:var(--muted)}
+    .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+    input,select{padding:8px;border-radius:8px;border:1px solid #ddd}
+    .log{height:120px;overflow:auto;background:#f7fff6;border:1px dashed #dbead6;padding:8px;border-radius:8px;font-size:13px}
+    .danger{color:#a52a2a}
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Horse Breeding & Adventure</h1>
+      <div class="stat">Breed horses, manage health, and send them on risky adventures — horses can die. Save is automatic.</div>
+    </div>
+    <div style="margin-left:auto" class="controls">
+      <button id="nextDayBtn">Next Day</button>
+      <button id="newRandomBtn" class="gray">Add Random Horse</button>
+      <button id="exportBtn" class="gray">Export Save</button>
+      <button id="importBtn" class="gray">Import Save</button>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:12px;margin-top:12px">
+    <div style="flex:1" class="card">
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="newName" placeholder="Foal name (optional)" />
+        <select id="newColor">
+          <option value="brown">Brown</option>
+          <option value="black">Black</option>
+          <option value="white">White</option>
+          <option value="gray">Gray</option>
+          <option value="palomino">Palomino</option>
+        </select>
+        <button id="addBtn">Add Horse</button>
+      </div>
+
+      <div style="margin-top:10px">
+        <strong>Breeding</strong>
+        <div class="row">
+          <select id="parentA"></select>
+          <select id="parentB"></select>
+          <button id="breedBtn">Breed</button>
+        </div>
+        <div style="margin-top:8px;font-size:13px;color:var(--muted)">Tip: Different colors mix to make random color outcomes. Age matters: only horses aged 1+ can breed.</div>
+      </div>
+
+      <div style="margin-top:12px">
+        <strong>Actions</strong>
+        <div class="row">
+          <select id="selectHorse"></select>
+          <button id="feedBtn">Feed (+20 Energy)</button>
+          <button id="restBtn" class="gray">Rest (+15 Health)</button>
+          <button id="adventureBtn" class="danger">Go on Adventure</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="width:360px" class="card">
+      <strong>Journal</strong>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <div class="horses" id="horses"></div>
+
+  <script>
+    // --- Utility ---
+    function randInt(a,b){return Math.floor(Math.random()*(b-a+1))+a}
+    function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+
+    // --- Game state ---
+    let state = {day:1,horses:[]}
+
+    // --- Persistence ---
+    const SAVE_KEY = 'horse_breeding_save_v1'
+    function save(){ localStorage.setItem(SAVE_KEY, JSON.stringify(state)); log('Game saved (Day '+state.day+')') }
+    function load(){ const raw = localStorage.getItem(SAVE_KEY); if(raw){ state = JSON.parse(raw); renderAll(); log('Save loaded (Day '+state.day+')') } else { spawnStarter(); save() } }
+
+    function exportSave(){ const data = JSON.stringify(state,null,2); const blob = new Blob([data],{type:'application/json'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download='horse_save.json'; a.click(); URL.revokeObjectURL(url) }
+    function importSave(){ const input = document.createElement('input'); input.type='file'; input.accept='application/json'; input.onchange = e=>{ const f = e.target.files[0]; if(!f) return; const r = new FileReader(); r.onload = ()=>{ try{ state = JSON.parse(r.result); renderAll(); save(); log('Imported save file') }catch(err){ alert('Bad file') } }; r.readAsText(f); }; input.click(); }
+
+    // --- Logging ---
+    function log(txt){ const el = document.getElementById('log'); const t = '['+new Date().toLocaleTimeString()+'] '+txt; el.innerHTML = t + '<br>' + el.innerHTML; }
+
+    // --- Horse model ---
+    function makeHorse(opts={}){
+      const colors = ['brown','black','white','gray','palomino']
+      const c = opts.color || colors[randInt(0,colors.length-1)]
+      return {
+        id: uid(),
+        name: opts.name || (c.charAt(0).toUpperCase()+c.slice(1)+' #'+randInt(1,999)),
+        color: c,
+        age: opts.age||0, // years
+        health: opts.health||100,
+        energy: opts.energy||100,
+        alive: true,
+        genes: opts.genes || {color:c}
+      }
+    }
+
+    function spawnStarter(){ state.horses.push(makeHorse({color:'brown',name:'Maple',age:3})); state.horses.push(makeHorse({color:'black',name:'Ink',age:4})); state.horses.push(makeHorse({color:'palomino',name:'Goldie',age:2})); log('Starter herd created') }
+
+    // --- Game rules ---
+    function nextDay(){ state.day++;
+      state.horses.forEach(h=>{
+        if(!h.alive) return;
+        // age a little every 5 days
+        if(state.day % 5 === 0) h.age += 1
+        // natural energy decrease
+        h.energy = Math.max(0, h.energy - randInt(5,15))
+        // health decays if energy low
+        if(h.energy < 20) h.health -= randInt(8,18)
+        else h.health = Math.min(100, h.health + randInt(0,4))
+        // random illnesses
+        if(Math.random() < 0.01) h.health -= randInt(10,30)
+        if(h.health <= 0){ h.alive=false; h.health=0; log(h.name+' has died (health reached 0)') }
+      })
+      renderAll(); save(); log('Advanced to day '+state.day)
+    }
+
+    function feedHorse(id){ const h = state.horses.find(x=>x.id===id); if(!h||!h.alive){ alert('No living horse selected'); return } h.energy = Math.min(100, h.energy + 20); log('Fed '+h.name+' (+20 Energy)'); renderAll(); save(); }
+    function restHorse(id){ const h = state.horses.find(x=>x.id===id); if(!h||!h.alive){ alert('No living horse selected'); return } h.health = Math.min(100, h.health + 15); log(h.name+' rested (+15 Health)'); renderAll(); save(); }
+
+    function breed(aId,bId,foalName){ if(!aId||!bId || aId===bId){ alert('Pick two different parents'); return }
+      const A = state.horses.find(x=>x.id===aId); const B = state.horses.find(x=>x.id===bId);
+      if(!A||!B) return; if(!A.alive||!B.alive){ alert('Both parents must be alive'); return }
+      if(A.age < 1 || B.age < 1){ alert('Parents must be at least age 1') ; return }
+      // simple genetics: color is chosen from parents or mutate
+      const colors = [A.color,B.color]; let color = colors[randInt(0,1)]; if(Math.random()<0.08) color = ['brown','black','white','gray','palomino'][randInt(0,4)];
+      const foal = makeHorse({name:foalName||'Foal',color:color,age:0,health:80,energy:80,genes:{color:color}})
+      state.horses.push(foal); log('A foal '+foal.name+' was born from '+A.name+' + '+B.name+' (Color: '+color+')');
+      renderAll(); save();
+    }
+
+    function adventure(id){ const h = state.horses.find(x=>x.id===id); if(!h||!h.alive){ alert('Pick a living horse'); return }
+      // spend energy
+      const cost = randInt(15,40); h.energy = Math.max(0,h.energy - cost);
+      const roll = Math.random();
+      if(roll < 0.15){ // major bad
+        const dmg = randInt(30,80); h.health -= dmg; log(h.name+' had a terrible accident on the adventure (-'+dmg+' health)')
+      } else if(roll < 0.45){ // minor bad
+        const dmg = randInt(5,25); h.health -= dmg; log(h.name+' got injured on the adventure (-'+dmg+' health)')
+      } else if(roll < 0.75){ // neutral
+        log(h.name+' returned safely but tired')
+      } else { // good
+        // reward: maybe find a new foal egg or item (we'll add random bonus energy/health)
+        const bonus = randInt(10,40); h.energy = Math.min(100,h.energy+bonus); h.health = Math.min(100,h.health+randInt(0,10)); log(h.name+' had a great adventure and gained energy +'+bonus)
+        // small chance to find a random foal (adoption)
+        if(Math.random()<0.08){ const found = makeHorse({color:['brown','black','white','gray','palomino'][randInt(0,4)],age:0,health:70,energy:50}); state.horses.push(found); log('You found a stray foal: '+found.name+'!') }
+      }
+      if(h.health <=0){ h.alive=false; h.health=0; log(h.name+' died after the adventure.') }
+      renderAll(); save();
+    }
+
+    // --- UI ---
+    function renderAll(){ renderHorses(); populateSelectors(); }
+
+    function populateSelectors(){ const sel = id => document.getElementById(id)
+      const living = state.horses.filter(h=>h.alive)
+      ['parentA','parentB','selectHorse'].forEach(id=>{
+        const el = sel(id); const prev = el.value; el.innerHTML = '';
+        state.horses.forEach(h=>{ const o = document.createElement('option'); o.value = h.id; o.text = h.name + (h.alive?(' (age '+h.age+')'):' (dead)'); el.appendChild(o) })
+        if(prev) el.value = prev;
+      })
+    }
+
+    function renderHorses(){ const wrap = document.getElementById('horses'); wrap.innerHTML = '';
+      state.horses.forEach(h=>{
+        const el = document.createElement('div'); el.className='card horse';
+        const portrait = document.createElement('div'); portrait.className='portrait'; portrait.style.background = colorToBg(h.color);
+        portrait.textContent = '🐴'
+        const info = document.createElement('div'); info.style.flex='1';
+        const title = document.createElement('div'); title.innerHTML = '<strong>'+(h.name||'Unnamed')+'</strong> '+(h.alive?(''):' <span style="color:#a52a2a">(dead)</span>');
+        const stats = document.createElement('div'); stats.innerHTML = 'Age: '+h.age+' yrs • Health: '+Math.round(h.health)+' • Energy: '+Math.round(h.energy)
+        const actions = document.createElement('div'); actions.className='row';
+        const feed = document.createElement('button'); feed.textContent='Feed'; feed.onclick = ()=>{ feedHorse(h.id) }
+        const rest = document.createElement('button'); rest.textContent='Rest'; rest.className='gray'; rest.onclick = ()=>{ restHorse(h.id) }
+        const adv = document.createElement('button'); adv.textContent='Adventure'; adv.className='danger'; adv.onclick = ()=>{ if(confirm('Send '+h.name+' on an adventure? It is risky.')) adventure(h.id) }
+        actions.appendChild(feed); actions.appendChild(rest); actions.appendChild(adv);
+        info.appendChild(title); info.appendChild(stats); info.appendChild(actions);
+        el.appendChild(portrait); el.appendChild(info);
+        wrap.appendChild(el);
+      })
+    }
+
+    function colorToBg(c){ const map = {brown:'#dbc3a0',black:'#bfbfc7',white:'#fff7e6',gray:'#d9dfe6',palomino:'#ffe5b4'}; return map[c]||'#eee' }
+
+    // --- UI wiring ---
+    document.getElementById('addBtn').onclick = ()=>{ const name = document.getElementById('newName').value.trim(); const color = document.getElementById('newColor').value; const h = makeHorse({name:name||undefined,color:color,age:randInt(0,2),health:90,energy:90}); state.horses.push(h); log('Added '+h.name); renderAll(); save(); }
+    document.getElementById('newRandomBtn').onclick = ()=>{ const h = makeHorse({age:randInt(0,4)}); state.horses.push(h); log('A new horse arrived: '+h.name); renderAll(); save(); }
+    document.getElementById('nextDayBtn').onclick = ()=> nextDay()
+    document.getElementById('breedBtn').onclick = ()=>{ const a = document.getElementById('parentA').value; const b = document.getElementById('parentB').value; const name = document.getElementById('newName').value.trim(); breed(a,b,name||undefined) }
+    document.getElementById('feedBtn').onclick = ()=>{ const id = document.getElementById('selectHorse').value; feedHorse(id) }
+    document.getElementById('restBtn').onclick = ()=>{ const id = document.getElementById('selectHorse').value; restHorse(id) }
+    document.getElementById('adventureBtn').onclick = ()=>{ const id = document.getElementById('selectHorse').value; if(!id){ alert('Select a horse') ; return } if(confirm('Send selected horse on an adventure?')) adventure(id) }
+    document.getElementById('exportBtn').onclick = ()=> exportSave()
+    document.getElementById('importBtn').onclick = ()=> importSave()
+
+    // keyboard shortcut: D = next day
+    document.addEventListener('keydown', (e)=>{ if(e.key.toLowerCase()==='d') nextDay() })
+
+    // initial load
+    load();
+  </script>
+</body>
+</html>
